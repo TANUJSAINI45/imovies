@@ -2,6 +2,7 @@ import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import { Server as SocketIOServer } from 'socket.io';
 import env from './config/env.js';
 import connectDB from './config/db.js';
@@ -26,9 +27,16 @@ const allowedOrigins = Array.from(
   ])
 );
 
+const isOriginAllowed = (origin, callback) => {
+  if (!origin || allowedOrigins.includes(origin) || /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
+    return callback(null, true);
+  }
+  return callback(new Error(`CORS policy blocked origin: ${origin}`));
+};
+
 const io = new SocketIOServer(server, {
   cors: {
-    origin: allowedOrigins,
+    origin: isOriginAllowed,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: true,
   },
@@ -40,21 +48,36 @@ app.set('io', io);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(
   cors({
-    origin: allowedOrigins,
+    origin: isOriginAllowed,
     credentials: true,
   })
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Health Check
+// Health Check (works even before DB is configured on serverless)
 app.get('/api/health', (_req, res) => {
   res.json({
     success: true,
     service: 'iMovies API',
     status: 'healthy',
+    dbConnected: mongoose.connection.readyState === 1,
+    mongoConfigured: Boolean(process.env.MONGO_URI) || !process.env.VERCEL,
     timestamp: new Date().toISOString(),
   });
+});
+
+// Ensure MongoDB connection for serverless API requests
+app.use('/api', async (_req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    res.status(503).json({
+      success: false,
+      message: error.message || 'Database connection unavailable.',
+    });
+  }
 });
 
 // REST API Routes
@@ -76,7 +99,7 @@ app.use((req, res) => {
 // Centralized Error Handler
 app.use(errorHandler);
 
-// Start Server & Socket.io
+// Start standalone HTTP + Socket.io server when not running in Vercel Serverless
 const startServer = async () => {
   await connectDB();
   initSeatSocket(io);
@@ -86,4 +109,8 @@ const startServer = async () => {
   });
 };
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;

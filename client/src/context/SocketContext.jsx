@@ -10,10 +10,23 @@ export const SocketProvider = ({ children }) => {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || window.location.origin;
+    const explicitSocketUrl = import.meta.env.VITE_SOCKET_URL;
+    const isVercelWithoutSocketHost =
+      !explicitSocketUrl && window.location.hostname.endsWith('.vercel.app');
+
+    // Vercel Serverless Functions do not maintain persistent Socket.io connections;
+    // SeatSelection automatically uses REST /lock and /unlock endpoints when disconnected.
+    if (isVercelWithoutSocketHost) {
+      setSocket(null);
+      setConnected(false);
+      return undefined;
+    }
+
+    const socketUrl = explicitSocketUrl || window.location.origin;
     const client = io(socketUrl, {
       auth: { token: token || '' },
       transports: ['websocket', 'polling'],
+      reconnectionAttempts: 3,
     });
 
     client.on('connect', () => setConnected(true));
