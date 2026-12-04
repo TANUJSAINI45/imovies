@@ -1,0 +1,8 @@
+{
+  "name": "imovies-monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm run build --prefix client"
+  }
+}
